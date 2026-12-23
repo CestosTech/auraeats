@@ -35,6 +35,28 @@ import { Empty, openState } from "../components/ui";
 
 type Loaded = { restaurant: Kitchen; items: Dish[]; tables: Table[]; table: Table | null; tableError: string | null };
 
+/** Pages through a public catalog collection until done (or a safety limit). */
+async function catalogAll(kind: string, keep: (r: Row) => boolean, until?: (found: Row[]) => boolean) {
+  const found: Row[] = [];
+  let cursor: string | null = null;
+  for (let i = 0; i < 30; i++) {
+    const page: Row = await request(`/v1/catalog/${kind}${cursor ? `?pageToken=${enc(cursor)}` : ""}`);
+    found.push(...(page.items || []).filter(keep));
+    cursor = page.nextPageToken;
+    if (!cursor || until?.(found)) break;
+  }
+  return found;
+}
+
+/** The kitchen's menu from the public catalog, for an API that doesn't have /v1/kitchens/:id/menu yet. */
+async function catalogMenu(kitchenId: string): Promise<Row> {
+  const [kitchen] = await catalogAll("restaurants", (r) => r.id === kitchenId, (f) => f.length > 0);
+  if (!kitchen || kitchen.qaOnly) throw new ApiError("This kitchen is not currently available.", 404, "KITCHEN_UNAVAILABLE");
+  const items = await catalogAll("menu", (d) => d.restaurantId === kitchenId);
+  const tables = (kitchen.diningTables || []).filter((t: Row) => t.active !== false).map((t: Row) => ({ id: t.id, name: t.name, area: t.area }));
+  return { restaurant: kitchen, items, tables, nextPageToken: null };
+}
+
 /** The whole menu (every page), and the table when the visit came from a table code. */
 async function loadMenu(kitchenId: string, tableId?: string): Promise<Loaded> {
   let tableError: string | null = null;
@@ -48,7 +70,16 @@ async function loadMenu(kitchenId: string, tableId?: string): Promise<Loaded> {
       else throw e;
     }
   }
-  const page: Row = first ?? (await request(`/v1/kitchens/${enc(kitchenId)}/menu`));
+  let page: Row = first as Row;
+  if (!page) {
+    try {
+      page = await request(`/v1/kitchens/${enc(kitchenId)}/menu`);
+    } catch (e: any) {
+      // An older API answers this new address with "sign in" or "not found": read the public catalog instead.
+      if (!(e instanceof ApiError) || ![401, 404].includes(e.status) || e.code === "KITCHEN_UNAVAILABLE") throw e;
+      page = await catalogMenu(kitchenId);
+    }
+  }
   const items: Dish[] = [...(page.items || [])];
   let cursor: string | null = page.nextPageToken;
   const base = page.table ? `/v1/dining/${enc(kitchenId)}/${enc(tableId!)}` : `/v1/kitchens/${enc(kitchenId)}/menu`;
