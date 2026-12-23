@@ -9,7 +9,21 @@
     <meta name="apple-mobile-web-app-title" content="AuraEats" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="format-detection" content="telephone=no" />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="manifest" href="/manifest.webmanifest" id="app-manifest" />
+    <script>
+      // kitchens.auralr.com installs as its own app (AuraEats Kitchens). Runs before the manifest is used.
+      (function () {
+        var k = /^kitchens\./i.test(location.hostname);
+        try { k = k || (!/^eats\./i.test(location.hostname) && (new URLSearchParams(location.search).get("site") || sessionStorage.getItem("aura_eats_site")) === "kitchens"); } catch (e) {}
+        if (!k) return;
+        document.getElementById("app-manifest").href = "/manifest-kitchens.webmanifest";
+        document.title = "AuraEats Kitchens · Orders, menu and table QR codes";
+        var t = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+        if (t) t.content = "Kitchens";
+        var r = document.querySelector('meta[name="robots"]');
+        if (r) r.content = "noindex, follow";
+      })();
+    </script>
     <title>AuraEats · Order from kitchens across Liberia</title>
     <meta name="description" content="Order from Liberian kitchens on AuraEats. Scan the QR code on your table, see the menu, order, and watch the kitchen confirm it with a wait time." />
     <meta name="robots" content="index, follow, max-image-preview:large" />

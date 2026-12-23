@@ -3,6 +3,7 @@ import { ChefHat, Clock, Flame, QrCode, Search, Sparkles, Star, Timer, UtensilsC
 import { request, friendly } from "../lib/api";
 import { type Dish, type Kitchen, enc, money, photoOf } from "../lib/eats";
 import { Link } from "../lib/router";
+import { kitchensHref } from "../lib/site";
 import { useSeo } from "../lib/seo";
 import { Button, Notice, Photo, inputClass } from "../components/forms";
 import { Empty, KitchenCard, SkeletonCards, openState } from "../components/ui";
@@ -236,7 +237,7 @@ export function HomePage() {
             <li>• Confirm and give each guest a wait time</li>
           </ul>
         </div>
-        <Link href="/kitchen">
+        <Link href={kitchensHref("/")}>
           <Button className="w-full bg-flash px-6 py-3 hover:bg-flash-dark sm:w-auto">
             <Clock className="h-4 w-4" /> Start your kitchen, free
           </Button>

@@ -1,14 +1,15 @@
 import qrcode from "qrcode-generator";
 import type { Table } from "./eats";
+import { dinerOrigin } from "./site";
 
-// Table QR codes. Each code opens this site at /t/<kitchen>/<table>: the menu
+// Table QR codes. Each code opens the diner site (never kitchens.auralr.com) at /t/<kitchen>/<table>: the menu
 // with the table already chosen. A code is only an address. It holds no
 // account, payment or personal details, and stops working when the kitchen
 // turns the table off.
 
-export const tableUrl = (kitchenId: string, tableId: string, origin = location.origin) =>
+export const tableUrl = (kitchenId: string, tableId: string, origin = dinerOrigin) =>
   `${origin}/t/${encodeURIComponent(kitchenId)}/${encodeURIComponent(tableId)}`;
-export const kitchenUrl = (kitchenId: string, origin = location.origin) => `${origin}/k/${encodeURIComponent(kitchenId)}`;
+export const kitchenUrl = (kitchenId: string, origin = dinerOrigin) => `${origin}/k/${encodeURIComponent(kitchenId)}`;
 
 /** The dark squares of a QR code for `text`, row by row. */
 export function qrModules(text: string) {

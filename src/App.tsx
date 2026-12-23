@@ -9,10 +9,20 @@ import { JoinPage, KitchenPage } from "./pages/Kitchen";
 import { PrintQrPage } from "./pages/PrintQr";
 import { ProfilePage } from "./pages/Profile";
 import { LegalPage } from "./pages/Legal";
+import { dinerOrigin, kitchensSite } from "./lib/site";
+
 
 function Route() {
   const { pathname } = useLocation();
   const parts = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  if (kitchensSite) {
+    if (!parts.length) return <KitchenPage key="home" />;
+    // Diner pages (menus, table codes, orders) live on the diner site; send them there.
+    if (["k", "t", "dine", "orders"].includes(parts[0]) && dinerOrigin !== location.origin) {
+      location.replace(dinerOrigin + location.pathname + location.search + location.hash);
+      return null;
+    }
+  }
   if (!parts.length) return <HomePage />;
   switch (parts[0]) {
     case "k":
@@ -43,7 +53,7 @@ function Route() {
   return (
     <Empty title="Page not found">
       <Link href="/" className="font-bold text-aura-dark underline">
-        Back to kitchens
+        {kitchensSite ? "Back to your kitchens" : "Back to kitchens"}
       </Link>
     </Empty>
   );

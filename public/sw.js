@@ -2,13 +2,13 @@
 // opening without a connection, and shows push notifications (order alerts,
 // Aura Points). The API and sign-in are never cached, so prices, stock,
 // orders and messages are always live.
-const VERSION = "aura-eats-v2";
+const VERSION = "aura-eats-v3";
 const PUSH_CACHE = "aura-eats-push";
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 // Kept across updates: dish photos never change once uploaded.
 const IMAGES = "aura-eats-photos";
-const PRECACHE = ["/", "/manifest.webmanifest", "/favicon.svg", "/apple-touch-icon.png", "/aura-icon-192.png"];
+const PRECACHE = ["/", "/manifest.webmanifest", "/manifest-kitchens.webmanifest", "/favicon.svg", "/apple-touch-icon.png", "/aura-icon-192.png"];
 const IMAGE_HOSTS = ["firebasestorage.googleapis.com", "storage.googleapis.com", "lh3.googleusercontent.com"];
 const MAX_IMAGES = 400;
 

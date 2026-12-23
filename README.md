@@ -78,6 +78,24 @@ This uses `.env.sandbox`: the API is http://localhost:8788 and sign-in asks for 
 7. **Social image:** `public/og-image.png` is still the shopping image. Replace it with an AuraEats one (1200×630).
 8. **Push notifications:** the backend needs `PUSH_ENABLED=true` and its background worker running (the same setup the Aura app's alerts use). `VITE_FIREBASE_VAPID_KEY` must be the Web Push key from Firebase → Project settings → Cloud Messaging.
 
+## kitchens.auralr.com
+
+The same build also runs as a kitchen-only site. On an address starting with `kitchens.` it:
+
+- opens on the business workspace (straight into the kitchen when the person runs only one);
+- shows only kitchen pages: the workspace, all kitchens, joining a team, profile; no diner landing page, scanner or basket;
+- sends diner addresses (`/k/…`, `/t/…`, `/dine/…`, `/orders…`) to the diner site, and prints every table QR code with the diner address (`eats.`), never `kitchens.`;
+- installs as its own app, "AuraEats Kitchens" (`public/manifest-kitchens.webmanifest`).
+
+The diner site's "For kitchens" links go to `kitchens.`. To set it up:
+
+1. In the same Vercel project, add the domain `kitchens.auralr.com` (same environment values; nothing new to set).
+2. Firebase → Authentication → Settings → Authorized domains: add `kitchens.auralr.com`.
+3. Apply `storage-cors.json` from aura-mobile again (it now lists `kitchens.auralr.com`) so photo uploads work there.
+4. The backend already accepts `https://*.auralr.com`; nothing to change.
+
+Optional: `VITE_DINER_SITE_URL` and `VITE_KITCHENS_SITE_URL` override the two addresses (by default `kitchens.` ⇄ `eats.` on the current domain). Locally, add `?site=kitchens` to any address to try the kitchen-only site (`?site=eats` to go back).
+
 ## Install and notifications
 
 - The site installs as an app (`public/manifest.webmanifest`, `public/sw.js`). Chrome and Edge offer an install button. On iPhone, the banner explains Share → Add to Home Screen. Once installed, the site still opens without a connection.

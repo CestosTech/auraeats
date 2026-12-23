@@ -5,6 +5,7 @@ import { requireLogin } from "../lib/auth";
 import { enc, type Row } from "../lib/eats";
 import { rememberKitchens } from "../lib/myKitchen";
 import { kitchenUrl } from "../lib/qr";
+import { kitchensSite } from "../lib/site";
 import { Link, navigate, useKept } from "../lib/router";
 import { useSeo } from "../lib/seo";
 import { uploadKitchenPhoto } from "../lib/upload";
@@ -41,6 +42,12 @@ function KitchenHome({ id, create }: { id?: string; create?: boolean }) {
   useEffect(() => {
     if (portals.data) rememberKitchens(portals.data.associations || []);
   }, [portals.data]);
+  // kitchens.auralr.com opens on the workspace: with one kitchen, go straight into it.
+  // (The "All kitchens" page, /kitchen, still lists them.)
+  const only = kitchens.length === 1 ? kitchens[0].merchantId : null;
+  useEffect(() => {
+    if (kitchensSite && !id && !create && only && location.pathname === "/") navigate(`/kitchen/${enc(only)}`, { replace: true });
+  }, [only, id, create]);
 
   if (id) {
     if (portals.loading && !portals.data) return <Busy />;

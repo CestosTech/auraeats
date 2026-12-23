@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChefHat, ChevronDown, Home, LogOut, QrCode, Receipt, Share, ShoppingBag, User, UserPen, X } from "lucide-react";
+import { ChefHat, ChevronDown, ExternalLink, Home, LayoutGrid, LogOut, QrCode, Receipt, Share, ShoppingBag, User, UserPen, X } from "lucide-react";
 import { authConfigured, requireLogin, signOutUser, useAuthState } from "../lib/auth";
 import { basketCount, enc, useBasket } from "../lib/eats";
 import { mainSite } from "../lib/api";
@@ -9,6 +9,7 @@ import { Link, useLocation } from "../lib/router";
 import { LoginDialog } from "./LoginDialog";
 import { Toaster } from "./Toast";
 import { ScannerHost, openScanner } from "./Scanner";
+import { dinerOrigin, kitchensHref, kitchensSite } from "../lib/site";
 
 export function Logo({ light = false }: { light?: boolean }) {
   return (
@@ -19,6 +20,7 @@ export function Logo({ light = false }: { light?: boolean }) {
       <span className={`text-xl font-extrabold tracking-tight ${light ? "text-white" : "text-ink"}`}>
         Aura<span className="text-flash">Eats</span>
       </span>
+      {kitchensSite && <span className="rounded-full bg-aura-deep px-2 py-0.5 text-[11px] font-bold tracking-wide text-gold uppercase">Kitchens</span>}
     </Link>
   );
 }
@@ -60,9 +62,11 @@ function AccountButton() {
           <Link role="menuitem" href="/profile" className={item}>
             <UserPen className="h-4 w-4" /> Your profile
           </Link>
-          <Link role="menuitem" href="/orders" className={item}>
-            <Receipt className="h-4 w-4" /> My orders
-          </Link>
+          {!kitchensSite && (
+            <Link role="menuitem" href="/orders" className={item}>
+              <Receipt className="h-4 w-4" /> My orders
+            </Link>
+          )}
           {guest ? (
             <>
               <p className="px-3 pt-2 pb-1 text-xs text-muted">You're ordering as a guest on this device.</p>
@@ -73,7 +77,7 @@ function AccountButton() {
           ) : (
             <>
               <Link role="menuitem" href="/kitchen" className={item}>
-                <ChefHat className="h-4 w-4" /> My kitchen
+                <ChefHat className="h-4 w-4" /> {kitchensSite ? "Your kitchens" : "My kitchen"}
               </Link>
               <button role="menuitem" type="button" onClick={() => void signOutUser()} className={`${item} text-deal`}>
                 <LogOut className="h-4 w-4" /> Sign out
@@ -101,9 +105,41 @@ function BasketLink() {
   );
 }
 
+function KitchensHeader() {
+  const kitchen = useMyKitchen();
+  const nav = "text-sm font-semibold text-ink/80 hover:text-ink";
+  return (
+    <header className="pt-safe sticky top-0 z-40 border-b border-line bg-white/95 backdrop-blur print:hidden">
+      <div className="mx-auto flex h-16 max-w-7xl items-center gap-5 px-3 sm:px-4">
+        <Logo />
+        <nav aria-label="Main" className="ml-4 hidden items-center gap-5 md:flex">
+          {kitchen?.href && kitchen.href !== "/kitchen" && (
+            <Link href={kitchen.href} className={nav}>
+              Your kitchen
+            </Link>
+          )}
+          <Link href="/kitchen" className={nav}>
+            All kitchens
+          </Link>
+          <Link href="/join" className={nav}>
+            Join a team
+          </Link>
+        </nav>
+        <div className="ml-auto flex items-center gap-5">
+          <a href={dinerOrigin} className="hidden items-center gap-1.5 text-sm font-semibold text-muted hover:text-ink sm:flex">
+            Diner site <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+          <AccountButton />
+        </div>
+      </div>
+    </header>
+  );
+}
+
 function Header() {
   const kitchen = useMyKitchen();
   const nav = "text-sm font-semibold text-ink/80 hover:text-ink";
+  if (kitchensSite) return <KitchensHeader />;
   return (
     <header className="pt-safe sticky top-0 z-40 border-b border-line bg-white/95 backdrop-blur print:hidden">
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-5 px-3 sm:px-4">
@@ -115,7 +151,7 @@ function Header() {
           <Link href="/orders" className={nav}>
             My orders
           </Link>
-          <Link href={kitchen?.href ?? "/kitchen"} className={nav}>
+          <Link href={kitchen?.href ?? kitchensHref("/")} className={nav}>
             {kitchen ? "My kitchen" : "For kitchens"}
           </Link>
         </nav>
@@ -135,15 +171,19 @@ function Header() {
 function MobileTabs() {
   const { pathname } = useLocation();
   const kitchen = useMyKitchen();
-  const tabs = [
+  const tabs = kitchensSite ? [
+    { href: kitchen?.href && kitchen.href !== "/kitchen" ? kitchen.href : "/", label: "Kitchen", icon: ChefHat, match: (p: string) => p === "/" || /^\/kitchen\/[^/]+/.test(p) },
+    { href: "/kitchen", label: "Kitchens", icon: LayoutGrid, match: (p: string) => p === "/kitchen" || p.startsWith("/join") },
+    { href: "/profile", label: "Account", icon: User, match: (p: string) => p.startsWith("/profile") },
+  ] : [
     { href: "/", label: "Kitchens", icon: Home, match: (p: string) => p === "/" || p.startsWith("/k/") || p.startsWith("/t/") },
     { href: "/orders", label: "Orders", icon: Receipt, match: (p: string) => p.startsWith("/orders") },
-    { href: kitchen?.href ?? "/kitchen", label: kitchen ? "My kitchen" : "For kitchens", icon: ChefHat, match: (p: string) => p.startsWith("/kitchen") },
+    { href: kitchen?.href ?? kitchensHref("/"), label: kitchen ? "My kitchen" : "For kitchens", icon: ChefHat, match: (p: string) => p.startsWith("/kitchen") },
     { href: "/profile", label: "Account", icon: User, match: (p: string) => p.startsWith("/profile") },
   ];
   return (
     <nav aria-label="Main" className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-black/5 bg-white/90 shadow-[0_-6px_24px_-12px_rgba(17,24,39,0.18)] backdrop-blur-xl md:hidden print:hidden">
-      <div className="mx-auto grid max-w-lg grid-cols-4 px-1 pt-1.5 pb-1">
+      <div className={`mx-auto grid max-w-lg ${tabs.length === 3 ? "grid-cols-3" : "grid-cols-4"} px-1 pt-1.5 pb-1`}>
         {tabs.map(({ href, label, icon: Icon, match }) => {
           const active = match(pathname);
           return (
@@ -171,12 +211,18 @@ function Footer() {
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-6 text-sm text-muted">
         <div className="flex items-center gap-3">
           <Logo />
-          <span>Menus, table ordering and live wait times from kitchens across Liberia.</span>
+          <span>{kitchensSite ? "Your menu, table QR codes and orders, in one place." : "Menus, table ordering and live wait times from kitchens across Liberia."}</span>
         </div>
         <div className="flex gap-5">
-          <Link href="/kitchen" className="hover:text-ink">
-            Put your kitchen on AuraEats
-          </Link>
+          {kitchensSite ? (
+            <a href={dinerOrigin} className="hover:text-ink">
+              AuraEats for diners
+            </a>
+          ) : (
+            <Link href={kitchensHref("/")} className="hover:text-ink">
+              Put your kitchen on AuraEats
+            </Link>
+          )}
           <Link href="/terms" className="hover:text-ink">
             Terms
           </Link>
@@ -199,13 +245,13 @@ function InstallBanner() {
     <div className="fx-toast fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-40 flex items-center gap-3 rounded-2xl bg-aura-deep p-3 text-white shadow-xl md:inset-x-auto md:right-6 md:bottom-6 md:max-w-sm print:hidden">
       <img src="/aura-icon-192.png" alt="" className="h-11 w-11 shrink-0 rounded-xl" />
       <div className="min-w-0 flex-1 text-sm">
-        <strong className="block">Get the AuraEats app</strong>
+        <strong className="block">{kitchensSite ? "Get the AuraEats Kitchens app" : "Get the AuraEats app"}</strong>
         {mode === "ios" ? (
           <span className="text-white/80">
             Tap <Share className="inline h-4 w-4 align-text-bottom" aria-label="Share" /> then <b>Add to Home Screen</b>.
           </span>
         ) : (
-          <span className="text-white/80">Faster, full screen, and on your home screen.</span>
+          <span className="text-white/80">{kitchensSite ? "Your order board on your home screen, with order alerts." : "Faster, full screen, and on your home screen."}</span>
         )}
       </div>
       {mode === "prompt" && (
@@ -234,7 +280,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <MobileTabs />
       <LoginDialog />
       <Toaster />
-      <ScannerHost />
+      {!kitchensSite && <ScannerHost />}
     </div>
   );
 }
