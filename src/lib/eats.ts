@@ -85,7 +85,7 @@ export type Line = {
   spiceLevel?: string;
   notes?: string;
 };
-export type Basket = { kitchenId: string; kitchenName: string; table: Table | null; tableSetAt: number; lines: Line[] };
+export type Basket = { kitchenId: string; kitchenName: string; table: Table | null; tableSetAt: number; lines: Line[]; /** When a table's QR code was scanned: proof enough the diner is at the restaurant. */ scannedAt?: number };
 
 const KEY = "aura_eats_basket_v1";
 // A table from a QR code is remembered for two hours, like the app.
@@ -95,6 +95,7 @@ let basket: Basket | null = (() => {
   try {
     const b = JSON.parse(localStorage.getItem(KEY) || "null") as Basket | null;
     if (b && b.table && Date.now() - b.tableSetAt > TABLE_MS) b.table = null;
+    if (b?.scannedAt && Date.now() - b.scannedAt > TABLE_MS) delete b.scannedAt;
     return b && Array.isArray(b.lines) ? b : null;
   } catch {
     return null;
@@ -102,9 +103,11 @@ let basket: Basket | null = (() => {
 })();
 
 function save(next: Basket | null) {
-  basket = next && (next.lines.length || next.table) ? next : null;
+  // An empty basket with no table stays in memory (so the menu you're on can be added to)
+  // but isn't kept on the device.
+  basket = next;
   try {
-    if (basket) localStorage.setItem(KEY, JSON.stringify(basket));
+    if (basket && (basket.lines.length || basket.table)) localStorage.setItem(KEY, JSON.stringify(basket));
     else localStorage.removeItem(KEY);
   } catch {
     /* private mode */
@@ -128,27 +131,33 @@ export const basketTotal = (b: Basket | null) => (b?.lines || []).reduce((n, l) 
 export function openBasket(kitchen: Kitchen, table: Table | null) {
   if (!basket || basket.kitchenId !== kitchen.id) {
     if (basket?.lines.length) return false;
-    save({ kitchenId: kitchen.id, kitchenName: kitchen.name, table, tableSetAt: Date.now(), lines: [] });
-  } else if (table && basket.table?.id !== table.id) save({ ...basket, table, tableSetAt: Date.now() });
+    save({ kitchenId: kitchen.id, kitchenName: kitchen.name, table, tableSetAt: Date.now(), lines: [], ...(table ? { scannedAt: Date.now() } : {}) });
+  } else if (table && basket.table?.id !== table.id) save({ ...basket, table, tableSetAt: Date.now(), scannedAt: Date.now() });
+  else if (table) save({ ...basket, scannedAt: Date.now() });
   return true;
 }
+
+/** True when this kitchen's table code was scanned in the last two hours. */
+export const scannedAt = (b: Basket | null, kitchenId: string) => !!b && b.kitchenId === kitchenId && !!b.scannedAt && Date.now() - b.scannedAt <= TABLE_MS;
 
 export function setTable(table: Table | null) {
   if (basket) save({ ...basket, table, tableSetAt: Date.now() });
 }
 
 export function switchKitchen(kitchen: Kitchen, table: Table | null) {
-  save({ kitchenId: kitchen.id, kitchenName: kitchen.name, table, tableSetAt: Date.now(), lines: [] });
+  save({ kitchenId: kitchen.id, kitchenName: kitchen.name, table, tableSetAt: Date.now(), lines: [], ...(table ? { scannedAt: Date.now() } : {}) });
 }
 
+/** Adds to the open basket; false if there is none (the menu hasn't opened one). */
 export function addLine(line: Omit<Line, "key">) {
-  if (!basket) return;
+  if (!basket) return false;
   const key = [line.dishId, [...line.addons].sort().join("+"), line.spiceLevel || "", (line.notes || "").trim()].join("|");
   const old = basket.lines.find((l) => l.key === key);
   const lines = old
     ? basket.lines.map((l) => (l.key === key ? { ...l, quantity: Math.min(99, l.quantity + line.quantity) } : l))
     : [...basket.lines, { ...line, key }];
   save({ ...basket, lines });
+  return true;
 }
 
 export function setQuantity(key: string, quantity: number) {

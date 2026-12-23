@@ -26,7 +26,7 @@ export function OrdersPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       <h1 className="text-2xl font-extrabold tracking-tight">My orders</h1>
-      <SignInGate reason="Your food orders and their wait times show here once you sign in.">
+      <SignInGate guests reason="Your food orders and their wait times show here once you sign in or place an order.">
         <OrderList />
       </SignInGate>
     </div>
@@ -79,7 +79,7 @@ export function OrderPage({ id }: { id: string }) {
   useSeo({ title: "Your order", noindex: true });
   return (
     <div className="mx-auto max-w-xl space-y-4">
-      <SignInGate reason="Sign in with the account you ordered with to follow this order.">
+      <SignInGate guests reason="Sign in with the account you ordered with to follow this order.">
         <OrderView id={id} />
       </SignInGate>
     </div>

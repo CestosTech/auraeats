@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Banknote, Clock, Flame, MapPin, Minus, Plus, ShoppingBag, Sparkles, Star, Store, UtensilsCrossed } from "lucide-react";
 import { ApiError, command, friendly, request } from "../lib/api";
-import { requireLogin, useUser } from "../lib/auth";
+import { authConfigured, ensureAccount, isGuest, requireLogin, useAuthState } from "../lib/auth";
 import {
   addLine,
   basketCount,
@@ -13,6 +13,7 @@ import {
   openBasket,
   payLabel,
   photoOf,
+  scannedAt,
   setQuantity,
   setTable,
   switchKitchen,
@@ -23,6 +24,8 @@ import {
   type Table,
 } from "../lib/eats";
 import { fullPhone, useContact } from "../lib/profile";
+import { checkHere, rememberedHere, type Here } from "../lib/here";
+import { openScanner } from "../components/Scanner";
 import { goBack, navigate, useLocation } from "../lib/router";
 import { useSeo } from "../lib/seo";
 import { Dialog, Dropdown } from "../components/Pickers";
@@ -67,6 +70,12 @@ export function MenuPage({ kitchenId, tableId }: { kitchenId: string; tableId?: 
   const [checkout, setCheckout] = useState(params.get("basket") === "1");
   const [active, setActive] = useState("");
   const basket = useBasket();
+  const wanted = params.get("dish");
+  // A link from the home page can open one dish straight away.
+  useEffect(() => {
+    const d = wanted && data?.items.find((i) => i.id === wanted);
+    if (d) setDish(d);
+  }, [data, wanted]);
 
   useEffect(() => {
     let alive = true;
@@ -287,7 +296,7 @@ function DishSheet({ dish: d, disabled, onClose }: { dish: Dish; disabled: boole
     } else setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : group && group.options.filter((o: Choice) => p.includes(o.id)).length >= group.maxSelect ? p : [...p, id]));
   };
   const add = () => {
-    addLine({
+    const added = addLine({
       dishId: d.id,
       name: d.name,
       image: photoOf(d),
@@ -302,8 +311,8 @@ function DishSheet({ dish: d, disabled, onClose }: { dish: Dish; disabled: boole
       spiceLevel: spices.length ? spice : undefined,
       notes: notes.trim() || undefined,
     });
-    toast(`${qty} × ${d.name} added`);
-    onClose();
+    toast(added ? `${qty} × ${d.name} added` : "Couldn't add that. Reload the menu and try again.");
+    if (added) onClose();
   };
   const choiceRow = (c: Choice, on: boolean, onClick: () => void, round: boolean) => (
     <button key={c.id} type="button" role={round ? "radio" : "checkbox"} aria-checked={on} onClick={onClick} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm ring-1 ring-line hover:ring-ink">
@@ -382,9 +391,21 @@ type Mode = "dine-in" | "pickup";
 
 function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitchen; tables: Table[]; table: Table | null; fromCode: boolean; onClose: () => void }) {
   const basket = useBasket();
-  const user = useUser();
+  const { user, ready: authReady } = useAuthState();
   const contact = useContact(!!user);
+  // Signed out? Diners at the restaurant (they scanned a table code, or their location matches
+  // the kitchen) order as guests: an account is made quietly on this device. Anyone else signs in.
+  const [guestFailed, setGuestFailed] = useState(false);
   const lines = basket?.kitchenId === kitchen.id ? basket.lines : [];
+  const scanned = fromCode || scannedAt(basket, kitchen.id);
+  const [here, setHere] = useState<Here | "checking" | null>(() => (rememberedHere(kitchen.id) ? "here" : null));
+  const atRestaurant = scanned || here === "here";
+  const signedIn = !!user && !user.isAnonymous;
+  const canOrder = signedIn || atRestaurant;
+  const locate = async () => {
+    setHere("checking");
+    setHere(await checkHere(kitchen));
+  };
   const [mode, setMode] = useState<Mode>(table || tables.length ? "dine-in" : "pickup");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -403,7 +424,18 @@ function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitc
     } else if (user?.displayName) setName((v) => v || user.displayName || "");
   }, [contact.data, user]);
 
+  useEffect(() => {
+    if (!authReady || user || !authConfigured || guestFailed || !lines.length || !atRestaurant) return;
+    ensureAccount().catch((e) => {
+      setGuestFailed(true);
+      const code = String(e?.code || "");
+      setError(/admin-restricted|operation-not-allowed/.test(code) ? "Ordering without an account isn't switched on yet. Sign in to order." : friendly(e));
+    });
+  }, [authReady, user, guestFailed, lines.length, atRestaurant]);
+
   const needsTable = mode === "dine-in" && tables.length > 0;
+  // At the restaurant with a table chosen, the kitchen serves the table: no name or phone needed.
+  const seated = atRestaurant && mode === "dine-in" && tables.length > 0 && !!table;
   const order = (): Row => ({
     orderType: "food",
     merchantId: kitchen.id,
@@ -411,8 +443,9 @@ function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitc
     diningMode: mode,
     ...(mode === "dine-in" && table ? { diningTableId: table.id } : {}),
     paymentMethod: pay,
-    customerName: name.trim(),
-    customerPhone: fullPhone(phone) || phone.trim(),
+    ...(seated
+      ? { ...(name.trim() ? { customerName: name.trim() } : {}), ...(fullPhone(phone) ? { customerPhone: fullPhone(phone) } : {}) }
+      : { customerName: name.trim(), customerPhone: fullPhone(phone) || phone.trim() }),
     tipMinor: 0,
   });
 
@@ -441,7 +474,6 @@ function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitc
   }, [signature]);
 
   const place = async () => {
-    if (!(await requireLogin("Sign in to send your order to the kitchen. It takes a few seconds."))) return;
     if (!quote) return;
     setPlacing(true);
     setError(null);
@@ -466,7 +498,8 @@ function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitc
     ...(momo ? [{ value: momo.network, label: `${payLabel[momo.network] || "Mobile money"} to ${momo.recipientName}` }] : []),
   ];
   const phoneOk = !!fullPhone(phone);
-  const ready = !!user && !!quote && !quoting && name.trim().length > 0 && phoneOk && (!needsTable || !!table) && lines.length > 0;
+  const ready = canOrder && !!user && !!quote && !quoting && (seated || (name.trim().length > 0 && phoneOk)) && (!needsTable || !!table) && lines.length > 0;
+  const signIn = () => void requireLogin("Sign in to send your order to the kitchen. It takes a few seconds.");
 
   return (
     <Dialog
@@ -476,12 +509,57 @@ function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitc
       footer={
         <>
           <Notice error={error} />
-          {user ? (
-            <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" disabled={!ready || placing} onClick={place}>
-              {placing ? "Sending to the kitchen…" : quoting ? "Checking prices…" : quote ? `Place order · ${money(quote.total)}` : needsTable && !table ? "Choose your table" : "Place order"}
+          {!canOrder && lines.length > 0 ? (
+            <>
+              <div className="rounded-2xl bg-gold/15 p-3 text-sm ring-1 ring-gold/40">
+                <p className="font-bold">At {kitchen.name}?</p>
+                <p className="text-ink/75">
+                  {here === "checking"
+                    ? "Checking your location…"
+                    : here === "away"
+                      ? "You don't seem to be at the restaurant yet. Scan the code on your table, or sign in to order."
+                      : here === "denied"
+                        ? "Location is off for this site. Scan the code on your table, or sign in to order."
+                        : here === "unavailable"
+                          ? "We couldn't check your location. Scan the code on your table, or sign in to order."
+                          : "Scan the code on your table, or check your location, to order without an account."}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button tone="secondary" onClick={openScanner}>
+                    Scan table code
+                  </Button>
+                  {kitchen.coords && here !== "denied" && (
+                    <Button tone="secondary" onClick={locate} disabled={here === "checking"}>
+                      <MapPin className="h-4 w-4" /> {here === "away" || here === "unavailable" ? "Check again" : "Check my location"}
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" onClick={signIn}>
+                Sign in to order
+              </Button>
+            </>
+          ) : user ? (
+            <>
+              <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" disabled={!ready || placing} onClick={place}>
+                {placing ? "Sending to the kitchen…" : quoting ? "Checking prices…" : quote ? `Place order · ${money(quote.total)}` : needsTable && !table ? "Choose your table" : "Place order"}
+              </Button>
+              {isGuest(user) && (
+                <p className="text-center text-xs text-muted">
+                  No account needed.{" "}
+                  <button type="button" className="font-semibold text-aura-dark underline" onClick={() => void requireLogin("Sign in with Google to keep your orders on any device. Your basket stays as it is.")}>
+                    Sign in with Google
+                  </button>{" "}
+                  to keep your orders on any device.
+                </p>
+              )}
+            </>
+          ) : !guestFailed && lines.length ? (
+            <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" disabled>
+              Getting your order ready…
             </Button>
           ) : (
-            <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" disabled={!lines.length} onClick={() => void requireLogin("Sign in to send your order to the kitchen. It takes a few seconds.")}>
+            <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" disabled={!lines.length} onClick={signIn}>
               Sign in to order
             </Button>
           )}
@@ -539,6 +617,11 @@ function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitc
             {mode === "pickup" && <p className="text-sm text-muted">Collect from {kitchen.name}{kitchen.address ? `, ${kitchen.address}` : ""}. We'll tell you when it's ready.</p>}
           </div>
 
+          {seated ? (
+            <p className="flex items-center gap-2 rounded-2xl bg-aura/10 px-4 py-3 text-sm text-aura-dark">
+              <UtensilsCrossed className="h-4 w-4 shrink-0" /> You're at the restaurant. Your food comes to {table?.name}. No name or phone needed.
+            </p>
+          ) : (
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Your name">
               <input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} autoComplete="name" className={inputClass} />
@@ -547,6 +630,7 @@ function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitc
               <input type="tel" value={phone} maxLength={25} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" placeholder="077 000 0000" className={inputClass} />
             </Field>
           </div>
+          )}
 
           <Dropdown label="Payment" showLabel value={pay} options={payOptions} onChange={setPay} />
 

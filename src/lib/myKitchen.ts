@@ -41,7 +41,8 @@ export function rememberKitchens(associations: { kind?: string; merchantId?: str
 }
 
 onUserChange((user) => {
-  const id = user?.uid ?? null;
+  // Guests (ordered without signing in) never run a kitchen.
+  const id = user && !user.isAnonymous ? user.uid : null;
   if (id === uid) return;
   uid = id;
   const saved = read();

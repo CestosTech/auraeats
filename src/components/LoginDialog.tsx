@@ -23,6 +23,7 @@ const messages: Record<string, string> = {
   "auth/invalid-app-credential": "Phone verification could not validate this website. Try again later.",
   "auth/operation-not-allowed": "This sign-in method is not turned on.",
   "auth/popup-closed-by-user": "Google sign-in was closed. Try again when ready.",
+  "auth/credential-already-in-use": "That Google account is already in use. Try again to switch to it.",
   "auth/popup-blocked": "Your browser blocked the Google window. Allow pop-ups and try again.",
   "auth/invalid-verification-code": "That SMS code is not right.",
   "auth/code-expired": "The code expired. Request a new one.",
@@ -72,7 +73,7 @@ export function LoginDialog() {
 
   // Signed in (here or in another tab): close and continue.
   useEffect(() => {
-    if (prompt && user) {
+    if (prompt && user && !user.isAnonymous) {
       reset();
       finish(true);
     }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChefHat, ChevronDown, Home, LogOut, Receipt, Share, ShoppingBag, User, UserPen, X } from "lucide-react";
+import { ChefHat, ChevronDown, Home, LogOut, QrCode, Receipt, Share, ShoppingBag, User, UserPen, X } from "lucide-react";
 import { authConfigured, requireLogin, signOutUser, useAuthState } from "../lib/auth";
 import { basketCount, enc, useBasket } from "../lib/eats";
 import { mainSite } from "../lib/api";
@@ -8,6 +8,7 @@ import { useInstall } from "../lib/pwa";
 import { Link, useLocation } from "../lib/router";
 import { LoginDialog } from "./LoginDialog";
 import { Toaster } from "./Toast";
+import { ScannerHost, openScanner } from "./Scanner";
 
 export function Logo({ light = false }: { light?: boolean }) {
   return (
@@ -44,13 +45,14 @@ function AccountButton() {
         <User className="h-6 w-6 md:h-5 md:w-5" /> <span className="hidden md:inline">Sign in</span>
       </button>
     );
-  const first = user.displayName?.split(" ")[0] || user.phoneNumber || "there";
+  const guest = user.isAnonymous;
+  const first = guest ? "Guest" : user.displayName?.split(" ")[0] || user.phoneNumber || "there";
   const item = "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold hover:bg-gray-50";
   return (
     <div ref={box} className="relative">
       <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex items-center gap-1.5 text-sm font-semibold">
         <User className="h-6 w-6 md:h-5 md:w-5" />
-        <span className="hidden max-w-28 truncate md:inline">Hi, {first}</span>
+        <span className="hidden max-w-28 truncate md:inline">{guest ? "Guest" : `Hi, ${first}`}</span>
         <ChevronDown className="hidden h-4 w-4 text-muted md:block" />
       </button>
       {open && (
@@ -61,12 +63,23 @@ function AccountButton() {
           <Link role="menuitem" href="/orders" className={item}>
             <Receipt className="h-4 w-4" /> My orders
           </Link>
-          <Link role="menuitem" href="/kitchen" className={item}>
-            <ChefHat className="h-4 w-4" /> My kitchen
-          </Link>
-          <button role="menuitem" type="button" onClick={() => void signOutUser()} className={`${item} text-deal`}>
-            <LogOut className="h-4 w-4" /> Sign out
-          </button>
+          {guest ? (
+            <>
+              <p className="px-3 pt-2 pb-1 text-xs text-muted">You're ordering as a guest on this device.</p>
+              <button role="menuitem" type="button" onClick={() => void requireLogin("Sign in with Google to keep your orders on any device.")} className={`${item} text-aura-dark`}>
+                <User className="h-4 w-4" /> Sign in with Google
+              </button>
+            </>
+          ) : (
+            <>
+              <Link role="menuitem" href="/kitchen" className={item}>
+                <ChefHat className="h-4 w-4" /> My kitchen
+              </Link>
+              <button role="menuitem" type="button" onClick={() => void signOutUser()} className={`${item} text-deal`}>
+                <LogOut className="h-4 w-4" /> Sign out
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -107,6 +120,10 @@ function Header() {
           </Link>
         </nav>
         <div className="ml-auto flex items-center gap-5">
+          <button type="button" onClick={openScanner} aria-label="Scan a table code" className="flex items-center gap-1.5 rounded-full bg-flash/10 px-3 py-1.5 text-sm font-bold text-flash-dark hover:bg-flash/15">
+            <QrCode className="h-5 w-5" />
+            <span className="hidden sm:inline">Scan</span>
+          </button>
           <BasketLink />
           <AccountButton />
         </div>
@@ -217,6 +234,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <MobileTabs />
       <LoginDialog />
       <Toaster />
+      <ScannerHost />
     </div>
   );
 }

@@ -2,7 +2,7 @@
 // opening without a connection, and shows push notifications (order alerts,
 // Aura Points). The API and sign-in are never cached, so prices, stock,
 // orders and messages are always live.
-const VERSION = "aura-eats-v1";
+const VERSION = "aura-eats-v2";
 const PUSH_CACHE = "aura-eats-push";
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
@@ -116,8 +116,9 @@ self.addEventListener("fetch", (event) => {
 // Where a tap on a notification should go.
 function targetFor(data) {
   const id = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(v);
-  // Kitchen alerts open the kitchen's live order board.
-  if (/new_order|order_update/.test(String(data.alert || "")) && id(data.merchantId)) return `/kitchen/${data.merchantId}`;
+  // Kitchen staff alerts carry the kitchen id and open its live order board.
+  if (id(data.merchantId) && (id(data.orderId) || /new_order|order_update/.test(String(data.alert || "")))) return `/kitchen/${data.merchantId}`;
+  if (/kitchen_new_order/.test(String(data.alert || ""))) return "/kitchen";
   if (id(data.orderId)) return `/orders/${data.orderId}`;
   return "/orders";
 }
@@ -144,8 +145,10 @@ self.addEventListener("push", (event) => {
         icon: "/aura-icon-192.png",
         badge: "/aura-icon-192.png",
         tag: data.eventId || undefined,
-        // New orders stay on screen until the seller deals with them.
+        // New orders stay on screen, buzz and alert again until the kitchen deals with them.
         requireInteraction: isOrder,
+        renotify: Boolean(isOrder && data.eventId),
+        vibrate: isOrder ? [300, 150, 300, 150, 300] : [200],
         data: { url: targetFor(data) },
       });
     })(),

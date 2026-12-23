@@ -73,9 +73,18 @@ This uses `.env.sandbox`: the API is http://localhost:8788 and sign-in asks for 
 2. **Environment:** set the values from `.env.example` in Vercel. Use the production API URL and the same Firebase web config as auralr.com.
 3. **Domain:** add `eats.auralr.com` in Vercel and point the DNS record at it.
 4. **API origins:** `API_ALLOWED_ORIGINS` on the backend must allow `https://eats.auralr.com`. `https://*.auralr.com` already covers it. Redeploy the backend if you change it.
-5. **Firebase Auth:** add `eats.auralr.com` under Authentication → Settings → Authorized domains, or Google sign-in will fail.
+5. **Firebase Auth:** add `eats.auralr.com` under Authentication → Settings → Authorized domains, or Google sign-in will fail. Also turn on **Anonymous** under Authentication → Sign-in method, so diners can order without signing in. Without it, checkout asks them to sign in.
 6. **Storage CORS:** `aura-mobile/storage-cors.json` now lists `https://eats.auralr.com`. Apply it with `gsutil cors set storage-cors.json gs://<bucket>` so photo uploads work.
 7. **Social image:** `public/og-image.png` is still the shopping image. Replace it with an AuraEats one (1200×630).
+8. **Push notifications:** the backend needs `PUSH_ENABLED=true` and its background worker running (the same setup the Aura app's alerts use). `VITE_FIREBASE_VAPID_KEY` must be the Web Push key from Firebase → Project settings → Cloud Messaging.
+
+## Install and notifications
+
+- The site installs as an app (`public/manifest.webmanifest`, `public/sw.js`). Chrome and Edge offer an install button. On iPhone, the banner explains Share → Add to Home Screen. Once installed, the site still opens without a connection.
+- **Guests** turn notifications on from their order page or their profile. They hear when the kitchen confirms (with the wait), changes the wait, and when the food is ready.
+- **Kitchen staff** turn on **order alerts** at the top of the Orders tab, on every phone or computer they use. A new order then arrives even with the page closed. The alert stays on screen and buzzes, and tapping it opens that kitchen's order board.
+- iPhones only support web notifications for a site added to the Home Screen (iOS 16.4 and later). The site tells iPhone users this.
+- Each browser shows notifications only for the account that turned them on there. Signing out stops them.
 
 ## Checks
 

@@ -35,7 +35,8 @@ const SANDBOX_KEY = "aura_sandbox_user";
 function sandboxUser(name: string | null): User | null {
   if (!name) return null;
   const uid = name.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 60) || "guest";
-  return { uid, displayName: name, phoneNumber: null, email: `${uid}@sandbox.test`, getIdToken: async () => `sandbox-${uid}` } as unknown as User;
+  const isAnonymous = uid.startsWith("guest-");
+  return { uid, isAnonymous, displayName: isAnonymous ? null : name, phoneNumber: null, email: isAnonymous ? null : `${uid}@sandbox.test`, getIdToken: async () => `sandbox-${uid}` } as unknown as User;
 }
 
 export const authConfigured = sandbox || !!(config.apiKey && config.projectId && config.appId);
@@ -95,6 +96,23 @@ export function onUserChange(listener: (u: User | null) => void) {
   };
 }
 
+/** A guest: an anonymous account made at checkout, so people can order without signing in. */
+export const isGuest = (u: User | null | undefined) => !!u?.isAnonymous;
+
+/**
+ * Makes sure there is an account to order with. Someone signed out gets a guest
+ * (Firebase anonymous) account on this device; signing in with Google later
+ * keeps the same account, so their orders stay with them.
+ */
+export async function ensureAccount(): Promise<User> {
+  if (sandbox) return current || setSandbox(`guest-${crypto.randomUUID().slice(0, 8)}`)!;
+  const auth = await getAuthClient();
+  await auth.authStateReady();
+  if (auth.currentUser) return auth.currentUser;
+  const { signInAnonymously } = await import("firebase/auth");
+  return (await signInAnonymously(auth)).user;
+}
+
 export function useUser() {
   return useAuthState().user;
 }
@@ -120,8 +138,22 @@ export async function signInWithGoogle() {
     return setSandbox(name)!;
   }
   const auth = await getAuthClient();
-  const { GoogleAuthProvider, signInWithPopup } = await import("firebase/auth");
-  return (await signInWithPopup(auth, new GoogleAuthProvider())).user;
+  const { GoogleAuthProvider, signInWithPopup, linkWithPopup, signInWithCredential } = await import("firebase/auth");
+  const provider = new GoogleAuthProvider();
+  const guest = auth.currentUser?.isAnonymous ? auth.currentUser : null;
+  if (!guest) return (await signInWithPopup(auth, provider)).user;
+  // A guest who signs in keeps the same account (and the orders they placed).
+  try {
+    const user = (await linkWithPopup(guest, provider)).user;
+    listeners.forEach((l) => l(user));
+    return user;
+  } catch (e) {
+    // That Google account already has an Aura account: switch to it. Orders placed
+    // as a guest stay with the guest account.
+    const credential = (e as { code?: string }).code === "auth/credential-already-in-use" ? GoogleAuthProvider.credentialFromError(e as never) : null;
+    if (!credential) throw e;
+    return (await signInWithCredential(auth, credential)).user;
+  }
 }
 
 export async function startPhoneSignIn(phone: string, container: HTMLElement, onExpired: () => void) {
@@ -164,11 +196,11 @@ const setPrompt = (p: Prompt) => {
   promptListeners.forEach((l) => l(p));
 };
 
-/** Resolves true once signed in, false if the person closes the dialog. */
+/** Resolves true once signed in with a real account (not a guest), false if the person closes the dialog. */
 export async function requireLogin(reason?: string): Promise<boolean> {
   if (!authConfigured) return false;
   if (!sandbox) await getAuthClient();
-  if (current) return true;
+  if (current && !current.isAnonymous) return true;
   prompt?.resolve(false);
   return new Promise((resolve) => setPrompt({ reason, resolve }));
 }

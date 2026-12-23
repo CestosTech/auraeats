@@ -47,13 +47,14 @@ export function Empty({ title, children, icon }: { title: string; children?: Rea
   );
 }
 
-export function SignInGate({ reason, children }: { reason: string; children: ReactNode }) {
+/** Shows children once signed in. Guests (who ordered without signing in) pass only where `guests` is set. */
+export function SignInGate({ reason, children, guests = false }: { reason: string; children: ReactNode; guests?: boolean }) {
   const { user, ready } = useAuthState();
   if (!authConfigured) return <Empty title="Sign-in is not set up">This build has no sign-in settings.</Empty>;
   if (!ready) return <Busy />;
-  if (!user)
+  if (!user || (user.isAnonymous && !guests))
     return (
-      <Empty title="Sign in to continue">
+      <Empty title={user ? "Sign in with Google to continue" : "Sign in to continue"}>
         <p>{reason}</p>
         <Button className="mt-4" onClick={() => void requireLogin()}>
           Sign in

@@ -74,11 +74,21 @@ export function TablesManager({ kitchen, canManage, onChanged }: { kitchen: Row;
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
-          <Link href={`/kitchen/${enc(kitchen.id)}/qr`}>
-            <Button className="bg-gold text-ink hover:bg-gold/90" disabled={!active.length || dirty}>
-              <Printer className="h-4 w-4" /> Print all codes
+          {!tables.length ? (
+            <Button className="bg-gold text-ink hover:bg-gold/90" onClick={() => setAdding(true)}>
+              <Plus className="h-4 w-4" /> Add your first tables
             </Button>
-          </Link>
+          ) : dirty || !active.length ? (
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2.5 text-sm font-semibold text-white/85">
+              <Printer className="h-4 w-4" /> {dirty ? "Save your tables to print" : "Turn on a table to print"}
+            </span>
+          ) : (
+            <Link href={`/kitchen/${enc(kitchen.id)}/qr`}>
+              <Button className="bg-gold text-ink hover:bg-gold/90">
+                <Printer className="h-4 w-4" /> Print all codes
+              </Button>
+            </Link>
+          )}
         </div>
       </section>
 
@@ -88,7 +98,7 @@ export function TablesManager({ kitchen, canManage, onChanged }: { kitchen: Row;
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted">
-          {active.length} of {tables.length} tables taking orders.
+          {tables.length ? `${active.length} of ${tables.length} tables taking orders.` : "No tables yet. Add them to get a QR code for each one."}
         </p>
         <div className="flex gap-2">
           <Button tone="secondary" onClick={() => download(null)}>

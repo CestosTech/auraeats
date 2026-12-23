@@ -7,6 +7,7 @@ import { goBack } from "../lib/router";
 import { useSeo } from "../lib/seo";
 import { Busy, Button, Field, inputClass, Notice } from "../components/forms";
 import { toast } from "../components/Toast";
+import { PushSetting } from "../components/PushCard";
 import { SignInGate } from "../components/ui";
 
 const PlacePicker = lazy(() => import("../components/PlacePicker"));
@@ -17,7 +18,7 @@ const MAP_CODE = /^[2-9CFGHJMPQRVWX]{4,8}\+/;
 export function ProfilePage() {
   useSeo({ title: "Your profile", noindex: true });
   return (
-    <SignInGate reason="Sign in to add your name, phone and location for the kitchens you order from.">
+    <SignInGate guests reason="Sign in to add your name, phone and location for the kitchens you order from.">
       <ProfileForm />
     </SignInGate>
   );
@@ -82,6 +83,7 @@ function ProfileForm() {
         <h1 className="text-2xl font-extrabold">Your profile</h1>
         <p className="mt-1 text-sm text-muted">Kitchens use this to call you about your order. Your phone is shared only with kitchens you order from.</p>
       </div>
+      <PushSetting />
       <form
         className="space-y-4 rounded-2xl bg-white p-4 ring-1 ring-line sm:p-5"
         onSubmit={(e) => {

@@ -11,6 +11,7 @@ import { uploadKitchenPhoto } from "../lib/upload";
 import { Dialog } from "../components/Pickers";
 import { Busy, Button, Field, Notice, Photo, Status, Switch, inputClass, label } from "../components/forms";
 import { OrdersBoard } from "../components/KitchenOrders";
+import { KitchenAlerts } from "../components/PushCard";
 import { MenuManager } from "../components/KitchenMenu";
 import { TablesManager } from "../components/KitchenTables";
 import { toast } from "../components/Toast";
@@ -274,6 +275,7 @@ function Workspace({ id }: { id: string }) {
       </nav>
       <Notice error={d && dash.error ? dash.error : null} retry={dash.reload} />
 
+      {tab === "orders" && <KitchenAlerts />}
       {tab === "orders" && <OrdersBoard kitchenId={id} orders={orders} loading={dash.loading} onChanged={(o) => (o ? dash.setData({ ...d, orders: orders.map((x) => (x.id === o.id ? o : x)) }) : null, dash.reload())} />}
       {tab === "menu" && <MenuManager kitchenId={id} menu={menu} categoryOrder={k.categoryOrder} canManage={canManage} onChanged={dash.reload} />}
       {tab === "tables" && <TablesManager key={k.diningTablesVersion ?? 0} kitchen={{ ...k, id }} canManage={canManage} onChanged={dash.reload} />}
