@@ -198,7 +198,7 @@ function OrderView({ id }: { id: string }) {
               </span>
             </div>
             <h2 className="mt-3 text-xl font-extrabold">Waiting for the kitchen</h2>
-            <p className="mt-1 text-sm text-muted">The kitchen has your order. When they confirm it, they'll tell you how long it will take.</p>
+            <p className="mt-1 text-sm text-muted">{order.manualPayment && order.paymentStatus !== "confirmed_manual" ? "Pay the kitchen with the reference below. When they confirm your order, they'll tell you how long it will take." : "The kitchen has your order. When they confirm it, they'll tell you how long it will take."}</p>
           </>
         ) : s === "cooking" ? (
           <>
@@ -298,10 +298,38 @@ function OrderView({ id }: { id: string }) {
             <Clock className="h-3.5 w-3.5" /> Ordered {when(order.createdAt)} · {payLabel[order.paymentMethod] || order.paymentMethod}
           </p>
         </div>
+        {(order.scheduledFor || (order.diningMode === "delivery" && order.deliveryAddress)) && (
+          <p className="mt-3 text-sm">
+            {order.scheduledFor ? <>Pickup at <b>{new Date(Number(order.scheduledFor)).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}</b></> : null}
+            {order.diningMode === "delivery" && order.deliveryAddress ? <>Delivering to <b>{order.deliveryAddress}</b></> : null}
+          </p>
+        )}
         {order.manualPayment && s !== "cancelled" && (
-          <div className="mt-3 rounded-xl bg-gold/15 p-3 text-sm">
-            Send <b>{money(order.total)}</b> by {payLabel[order.manualPayment.network] || "mobile money"} to <b>{order.manualPayment.recipientName}</b> ({order.manualPayment.number}) with the reference <b>{order.paymentReference}</b>, then show the message to your server.
-          </div>
+          order.paymentStatus === "confirmed_manual" ? (
+            <p className="mt-3 flex items-center gap-2 rounded-xl bg-aura/10 p-3 text-sm font-semibold text-aura-deep">
+              <CheckCircle2 className="h-5 w-5" /> {order.restaurantName} received your payment.
+            </p>
+          ) : (
+            <div className="mt-3 space-y-2 rounded-xl bg-gold/15 p-4 text-sm ring-1 ring-gold/40">
+              <p className="font-extrabold">Pay {money(order.total)} by {payLabel[order.manualPayment.network] || "mobile money"}</p>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                <dt className="text-muted">To</dt>
+                <dd className="font-semibold">{order.manualPayment.recipientName}</dd>
+                <dt className="text-muted">Number</dt>
+                <dd className="font-semibold tabular-nums">{order.manualPayment.number}</dd>
+                <dt className="text-muted">Reference</dt>
+                <dd className="flex items-center gap-2">
+                  <b className="font-mono text-base">{order.paymentReference}</b>
+                  <button type="button" className="text-xs font-bold text-aura-dark underline" onClick={() => void navigator.clipboard?.writeText(order.paymentReference).then(() => toast("Reference copied"))}>
+                    Copy
+                  </button>
+                </dd>
+              </dl>
+              <p className="text-ink/75">
+                Put the reference in the payment message. {order.diningMode === "dine-in" ? "Show the message to your server." : `${order.restaurantName} confirms your order once the money arrives.`}
+              </p>
+            </div>
+          )
         )}
       </section>
 

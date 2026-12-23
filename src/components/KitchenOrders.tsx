@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bell, BellOff, CheckCircle2, ChefHat, Clock, Minus, Phone, Plus, Timer, UtensilsCrossed, X } from "lucide-react";
+import { Banknote, Bell, BellOff, CheckCircle2, ChefHat, Clock, Minus, Phone, Plus, Timer, UtensilsCrossed, X } from "lucide-react";
 import { command, friendly } from "../lib/api";
 import { clock, enc, modeLabel, money, payLabel, shortId, stepOf, type Row, type Step } from "../lib/eats";
 import { chime } from "../pages/Orders";
@@ -142,6 +142,20 @@ function Ticket({ order: o, now, onChanged }: { order: Row; now: number; onChang
     }
   };
   const move = (status: string, done: string, extra: Row = {}) => run("transition", { status, ...extra }, done);
+  // A pickup paid by mobile money: the kitchen marks it paid once the money shows in its account.
+  const markPaid = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await command(`/v1/orders/${enc(o.id)}/review`, { action: "mark_paid", expectedVersion: o.version });
+      toast("Marked as paid");
+    } catch (e) {
+      setError(friendly(e));
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
   const atTable = o.diningMode === "dine-in";
   const delivery = o.diningMode === "delivery";
   const lines: Row[] = o.items || [];
@@ -189,6 +203,29 @@ function Ticket({ order: o, now, onChanged }: { order: Row; now: number; onChang
           </a>
         )}
       </p>
+      {(o.scheduledFor || (delivery && o.deliveryAddress)) && (
+        <p className="mt-1.5 text-xs font-semibold text-ink">
+          {o.scheduledFor ? <>Pickup at {new Date(Number(o.scheduledFor)).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}</> : null}
+          {delivery && o.deliveryAddress ? <>Deliver to {o.deliveryAddress}{o.deliveryArea ? `, ${o.deliveryArea}` : ""}</> : null}
+        </p>
+      )}
+      {o.manualPayment && s !== "cancelled" && (
+        o.paymentStatus === "confirmed_manual" ? (
+          <p className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-aura/15 px-2 py-0.5 text-xs font-bold text-aura-deep">
+            <CheckCircle2 className="h-3.5 w-3.5" /> Paid · {o.paymentReference}
+          </p>
+        ) : (
+          <div className="mt-2 rounded-xl bg-gold/15 p-2.5 text-xs">
+            <p>
+              <b>Not paid yet.</b> Look for {money(o.total)} by {payLabel[o.manualPayment.network] || "mobile money"} with the reference <b className="font-mono">{o.paymentReference}</b>
+              {o.paymentStatus === "receipt_uploaded" ? " (the customer sent a receipt)." : "."}
+            </p>
+            <Button tone="secondary" className="mt-2 w-full py-2" disabled={busy} onClick={() => void markPaid()}>
+              <Banknote className="h-4 w-4" /> Payment received
+            </Button>
+          </div>
+        )
+      )}
       {s === "cancelled" && o.cancellationReason && <p className="mt-1 text-xs text-muted">Reason: {o.cancellationReason}</p>}
       <Notice error={error} />
       {s === "new" && (

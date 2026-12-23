@@ -286,7 +286,12 @@ function Workspace({ id }: { id: string }) {
       {tab === "orders" && <OrdersBoard kitchenId={id} orders={orders} loading={dash.loading} onChanged={(o) => (o ? dash.setData({ ...d, orders: orders.map((x) => (x.id === o.id ? o : x)) }) : null, dash.reload())} />}
       {tab === "menu" && <MenuManager kitchenId={id} menu={menu} categoryOrder={k.categoryOrder} canManage={canManage} onChanged={dash.reload} />}
       {tab === "tables" && <TablesManager key={k.diningTablesVersion ?? 0} kitchen={{ ...k, id }} canManage={canManage} onChanged={dash.reload} />}
-      {tab === "details" && <Details key={k.updatedAt || "k"} id={id} kitchen={k} required={d.profileRequired} canManage={canManage} onSaved={dash.reload} />}
+      {tab === "details" && (
+        <>
+          <Details key={k.updatedAt || "k"} id={id} kitchen={k} required={d.profileRequired} canManage={canManage} onSaved={dash.reload} />
+          {canManage && <MobileMoney id={id} live={["active", "approved"].includes(d.businessStatus) && k.published !== false} />}
+        </>
+      )}
       {inviting && <TeamInvite kitchenId={id} onClose={() => setInviting(false)} />}
     </div>
   );
@@ -430,6 +435,62 @@ function Details({ id, kitchen, required, canManage, onSaved }: { id: string; ki
 }
 
 // ---------------------------------------------------------------- team
+
+/** The kitchen's MoMo number. Pickup orders are paid to it first, with the order's reference. */
+function MobileMoney({ id, live }: { id: string; live: boolean }) {
+  const [form, setForm] = useState<Row | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    command("/v1/live/studio", { kind: "food", merchantId: id })
+      .then((r) => setForm(r.setup))
+      .catch((e) => setError(friendly(e)));
+  }, [id]);
+  if (!form) return error ? <Notice error={error} /> : null;
+  const set = (patch: Row) => setForm((f) => ({ ...f, ...patch }));
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await command("/v1/live/setup", { kind: "food", merchantId: id, momoNumber: form.momoNumber, recipientName: form.recipientName, network: form.network, commerceEnabled: form.commerceEnabled === true });
+      set({ enabled: true });
+      toast("Mobile money saved");
+    } catch (e) {
+      setError(friendly(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <section className="mt-4 space-y-3 rounded-3xl bg-white p-5 ring-1 ring-line">
+      <div>
+        <h2 className="text-lg font-extrabold">Mobile money</h2>
+        <p className="text-sm text-muted">
+          Pickup orders are paid first, to this number, with the order's reference. You mark each one paid when the money arrives.{form.enabled ? "" : " Until you add it, guests can't order for pickup."}
+        </p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Network">
+          <select value={form.network} onChange={(e) => set({ network: e.target.value })} className={inputClass}>
+            <option value="momo-mtn">MTN MoMo</option>
+            <option value="orange-money">Orange Money</option>
+          </select>
+        </Field>
+        <Field label="MoMo number">
+          <input type="tel" value={form.momoNumber} maxLength={20} onChange={(e) => set({ momoNumber: e.target.value })} placeholder="088 000 0000" className={inputClass} />
+        </Field>
+        <Field label="Name on the account">
+          <input value={form.recipientName} maxLength={100} onChange={(e) => set({ recipientName: e.target.value })} className={inputClass} />
+        </Field>
+      </div>
+      <Notice error={error} />
+      {!live && <p className="text-xs text-muted">You can save this once your kitchen is live.</p>}
+      <Button disabled={saving || !live} onClick={save}>
+        {saving ? "Saving…" : form.enabled ? "Save changes" : "Save mobile money"}
+      </Button>
+    </section>
+  );
+}
 
 function TeamInvite({ kitchenId, onClose }: { kitchenId: string; onClose: () => void }) {
   const [contact, setContact] = useState("");

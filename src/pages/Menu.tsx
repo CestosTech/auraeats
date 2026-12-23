@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Banknote, Clock, Flame, MapPin, Minus, Plus, ShoppingBag, Sparkles, Star, Store, UtensilsCrossed } from "lucide-react";
 import { ApiError, command, friendly, request } from "../lib/api";
-import { authConfigured, ensureAccount, isGuest, requireLogin, useAuthState } from "../lib/auth";
+import { authConfigured, ensureAccount, requireLogin, useAuthState } from "../lib/auth";
 import {
   addLine,
   basketCount,
@@ -15,7 +15,6 @@ import {
   photoOf,
   scannedAt,
   setQuantity,
-  setTable,
   switchKitchen,
   useBasket,
   type Dish,
@@ -25,7 +24,9 @@ import {
 } from "../lib/eats";
 import { fullPhone, useContact } from "../lib/profile";
 import { checkHere, rememberedHere, type Here } from "../lib/here";
-import { openScanner } from "../components/Scanner";
+import type { Place } from "../lib/maps";
+
+const PlacePicker = lazy(() => import("../components/PlacePicker"));
 import { goBack, navigate, useLocation } from "../lib/router";
 import { useSeo } from "../lib/seo";
 import { Dialog, Dropdown } from "../components/Pickers";
@@ -141,6 +142,22 @@ export function MenuPage({ kitchenId, tableId }: { kitchenId: string; tableId?: 
     [kitchen?.id],
   );
 
+  // A table code is only half the check: the phone must also be at the kitchen (when it has a map pin).
+  const [here, setHere] = useState<HereState>(null);
+  const tableVisit = !!data?.table || (!!kitchen && scannedAt(basket, kitchen.id));
+  const recheck = () => {
+    if (!kitchen) return;
+    if (!kitchen.coords) return setHere("here");
+    setHere("checking");
+    void checkHere(kitchen).then(setHere);
+  };
+  useEffect(() => {
+    if (!kitchen || !tableVisit || here) return;
+    if (!kitchen.coords || rememberedHere(kitchen.id)) setHere("here");
+    else recheck();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kitchen?.id, tableVisit]);
+
   const sections = useMemo(() => menuSections(data?.items || [], kitchen?.categoryOrder), [data, kitchen]);
   const featured = useMemo(() => (data?.items || []).filter((d) => d.isPopular || d.isChefSpecial || kitchen?.featuredItemIds?.includes(d.id)).slice(0, 8), [data, kitchen]);
   const refs = useRef<Record<string, HTMLElement | null>>({});
@@ -165,6 +182,7 @@ export function MenuPage({ kitchenId, tableId }: { kitchenId: string; tableId?: 
   const mine = basket?.kitchenId === kitchen.id ? basket : null;
   const count = basketCount(mine);
   const table = mine?.table ?? data.table;
+  const scanned = !!table && (!!data.table || scannedAt(basket, kitchen.id));
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -198,11 +216,25 @@ export function MenuPage({ kitchenId, tableId }: { kitchenId: string; tableId?: 
         </div>
       </section>
 
-      {(table || data.tableError) && (
-        <div className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${table ? "bg-aura/10 text-aura-deep" : "bg-deal-soft text-deal"}`}>
-          <UtensilsCrossed className="h-5 w-5 shrink-0" />
-          <p className="text-sm font-semibold">{table ? <>You're ordering for <b>{[table.area, table.name].filter(Boolean).join(" · ")}</b>. Your food comes to your table.</> : data.tableError}</p>
+      {scanned && here !== "checking" && here !== "here" && here !== null ? (
+        <div className="flex items-center gap-3 rounded-2xl bg-gold/15 px-4 py-3 text-ink ring-1 ring-gold/40">
+          <MapPin className="h-5 w-5 shrink-0 text-flash" />
+          <p className="flex-1 text-sm font-semibold">
+            {here === "denied" ? "Allow location so we can send your food to your table. Without it, you can order for pickup." : here === "away" ? `You don't seem to be at ${kitchen.name}. You can order for pickup.` : "We couldn't check your location. You can order for pickup."}
+          </p>
+          <button type="button" onClick={recheck} className="shrink-0 text-sm font-bold text-aura-dark underline">
+            Check again
+          </button>
         </div>
+      ) : (
+        (table || data.tableError) && (
+          <div className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${table ? "bg-aura/10 text-aura-deep" : "bg-deal-soft text-deal"}`}>
+            <UtensilsCrossed className="h-5 w-5 shrink-0" />
+            <p className="text-sm font-semibold">
+              {table ? (here === "checking" ? <>Checking you're at {kitchen.name}…</> : <>You're at <b>{[table.area, table.name].filter(Boolean).join(" · ")}</b>. Your food comes to your table.</>) : data.tableError}
+            </p>
+          </div>
+        )
       )}
 
       {sections.length > 1 && (
@@ -265,7 +297,7 @@ export function MenuPage({ kitchenId, tableId }: { kitchenId: string; tableId?: 
       )}
 
       {dish && <DishSheet dish={dish} disabled={!state.open} onClose={() => setDish(null)} />}
-      {checkout && mine && <Checkout kitchen={kitchen} tables={data.tables} table={table} fromCode={!!data.table} onClose={() => setCheckout(false)} />}
+      {checkout && mine && <Checkout kitchen={kitchen} table={table} scanned={scanned} here={kitchen.coords ? here : "here"} onRecheck={recheck} onClose={() => setCheckout(false)} />}
     </div>
   );
 }
@@ -418,72 +450,115 @@ type Choice = { id: string; name: string; price: number };
 
 // ---------------------------------------------------------------- checkout
 
-type Mode = "dine-in" | "pickup";
+type Mode = "dine-in" | "pickup" | "delivery";
+export type HereState = Here | "checking" | null;
 
-function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitchen; tables: Table[]; table: Table | null; fromCode: boolean; onClose: () => void }) {
+// Three ways to order (they follow the Aura app):
+//  1. At the table: the diner scanned a table code AND their phone is at the kitchen
+//     (or the kitchen has no map pin). They order as a guest on this device: no sign-in,
+//     name or phone. The kitchen serves the table; they pay the server.
+//  2. Not at a table: pickup or delivery. Sign in with Google, then name, phone and,
+//     for delivery, the address on the map. Delivery is paid on delivery.
+//  3. Scanned a table code but not at the restaurant: pickup only, as in 2.
+// Pickup needs a pickup time and is paid first by mobile money, to the kitchen,
+// with the order's reference.
+
+const DELIVERY_KEY = "aura_eats_delivery";
+const savedPlace = (): Place | null => {
+  try {
+    const p = JSON.parse(localStorage.getItem(DELIVERY_KEY) || "null");
+    return p?.coords && Number.isFinite(p.coords.lat) && Number.isFinite(p.coords.lng) ? p : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Pickup times: as soon as it's ready, or every 15 minutes from 30 minutes ahead (the server's minimum). */
+function pickupSlots(now = Date.now()) {
+  const step = 15 * 60000;
+  const first = Math.ceil((now + 32 * 60000) / step) * step;
+  const today = new Date(now).toDateString();
+  const out: { value: string; label: string }[] = [];
+  for (let t = first; t < first + 12 * 3600000; t += step) {
+    const d = new Date(t);
+    const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    out.push({ value: String(t), label: d.toDateString() === today ? `Today, ${time}` : `Tomorrow, ${time}` });
+  }
+  return out;
+}
+
+/** "Delivery from $1.50": the kitchen's cheapest area, before an address is chosen. */
+function deliveryFrom(kitchen: Row): number | null {
+  if (Array.isArray(kitchen.deliveryZones)) {
+    const fees = kitchen.deliveryZones.filter((z: Row) => z.enabled && Number.isInteger(z.feeMinor)).map((z: Row) => z.feeMinor);
+    if (Number.isInteger(kitchen.otherAreasFeeMinor)) fees.push(kitchen.otherAreasFeeMinor);
+    return fees.length ? Math.min(...fees) / 100 : null;
+  }
+  return Number.isFinite(Number(kitchen.deliveryFeeUsd)) ? Number(kitchen.deliveryFeeUsd) : null;
+}
+
+function Checkout({ kitchen, table, scanned, here, onRecheck, onClose }: { kitchen: Kitchen; table: Table | null; scanned: boolean; here: HereState; onRecheck: () => void; onClose: () => void }) {
   const basket = useBasket();
   const { user, ready: authReady } = useAuthState();
-  const contact = useContact(!!user);
-  // Signed out? Diners at the restaurant (they scanned a table code, or their location matches
-  // the kitchen) order as guests: an account is made quietly on this device. Anyone else signs in.
-  const [guestFailed, setGuestFailed] = useState(false);
-  const lines = basket?.kitchenId === kitchen.id ? basket.lines : [];
-  const scanned = fromCode || scannedAt(basket, kitchen.id);
-  const [here, setHere] = useState<Here | "checking" | null>(() => (rememberedHere(kitchen.id) ? "here" : null));
-  const atRestaurant = scanned || here === "here";
   const signedIn = !!user && !user.isAnonymous;
-  const canOrder = signedIn || atRestaurant;
-  const locate = async () => {
-    setHere("checking");
-    setHere(await checkHere(kitchen));
-  };
-  const [mode, setMode] = useState<Mode>(table || tables.length ? "dine-in" : "pickup");
+  const contact = useContact(signedIn);
+  const lines = basket?.kitchenId === kitchen.id ? basket.lines : [];
+  const atTable = scanned && !!table && here === "here";
+  const modes: Mode[] = atTable ? ["dine-in"] : scanned ? ["pickup"] : ["pickup", "delivery"];
+  const [picked, setPicked] = useState<Mode>(modes[0]);
+  const mode: Mode = modes.includes(picked) ? picked : modes[0];
+  const [guestFailed, setGuestFailed] = useState(false);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [pay, setPay] = useState("cod-usd");
+  const [place, setPlace] = useState<Place | null>(savedPlace);
+  const [address, setAddress] = useState(() => savedPlace()?.address || "");
+  const [picking, setPicking] = useState(false);
+  const [when, setWhen] = useState("");
+  const [cash, setCash] = useState("cod-usd");
   const [quote, setQuote] = useState<Row | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
   const key = useRef(crypto.randomUUID());
+  const slots = useMemo(() => pickupSlots(), []);
 
   useEffect(() => {
     const c = contact.data?.details;
-    if (c) {
-      setName((v) => v || c.name || user?.displayName || "");
-      setPhone((v) => v || c.phone || "");
-    } else if (user?.displayName) setName((v) => v || user.displayName || "");
+    setName((v) => v || c?.name || user?.displayName || "");
+    setPhone((v) => v || c?.phone || "");
   }, [contact.data, user]);
 
+  // At the table, a guest account is made quietly on this device (prices are checked per account).
   useEffect(() => {
-    if (!authReady || user || !authConfigured || guestFailed || !lines.length || !atRestaurant) return;
+    if (!atTable || !authReady || user || !authConfigured || guestFailed || !lines.length) return;
     ensureAccount().catch((e) => {
       setGuestFailed(true);
       const code = String(e?.code || "");
       setError(/admin-restricted|operation-not-allowed/.test(code) ? "Ordering without an account isn't switched on yet. Sign in to order." : friendly(e));
     });
-  }, [authReady, user, guestFailed, lines.length, atRestaurant]);
+  }, [atTable, authReady, user, guestFailed, lines.length]);
 
-  const needsTable = mode === "dine-in" && tables.length > 0;
-  // At the restaurant with a table chosen, the kitchen serves the table: no name or phone needed.
-  const seated = atRestaurant && mode === "dine-in" && tables.length > 0 && !!table;
+  // Pickup is paid first by mobile money; the quote says which network the kitchen takes.
+  const momo: Row | null = quote?.payTo || null;
+  const pay = mode === "pickup" ? momo?.network || "cod-usd" : cash;
+  const scheduledFor = mode === "pickup" && when && when !== "asap" ? Number(when) : null;
   const order = (): Row => ({
     orderType: "food",
     merchantId: kitchen.id,
     items: lines.map((l) => ({ itemId: l.dishId, quantity: l.quantity, ...(l.addons.length ? { addons: l.addons } : {}), ...(l.spiceLevel ? { spiceLevel: l.spiceLevel } : {}), ...(l.notes ? { notes: l.notes } : {}) })),
     diningMode: mode,
-    ...(mode === "dine-in" && table ? { diningTableId: table.id } : {}),
     paymentMethod: pay,
-    ...(seated
-      ? { ...(name.trim() ? { customerName: name.trim() } : {}), ...(fullPhone(phone) ? { customerPhone: fullPhone(phone) } : {}) }
-      : { customerName: name.trim(), customerPhone: fullPhone(phone) || phone.trim() }),
     tipMinor: 0,
+    ...(mode === "dine-in" && table ? { diningTableId: table.id } : { customerName: name.trim(), customerPhone: fullPhone(phone) || phone.trim() }),
+    ...(mode === "delivery" && place ? { deliveryAddress: address.trim() || place.address, deliveryArea: place.area || "", deliveryCoords: place.coords } : {}),
+    ...(scheduledFor ? { scheduledFor } : {}),
   });
 
-  // The server works out the real price; ask again whenever the basket changes.
-  const signature = JSON.stringify([lines.map((l) => [l.key, l.quantity]), mode, table?.id, pay, !!user]);
+  // The server works out the real price (and the delivery fee for the address).
+  const canQuote = !!user && lines.length > 0 && (atTable ? true : signedIn) && (mode !== "delivery" || !!place);
+  const signature = JSON.stringify([lines.map((l) => [l.key, l.quantity]), mode, table?.id, pay, place?.coords, scheduledFor, user?.uid, canQuote]);
   useEffect(() => {
-    if (!user || !lines.length || (needsTable && !table)) {
+    if (!canQuote) {
       setQuote(null);
       return;
     }
@@ -504,14 +579,25 @@ function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
 
-  const place = async () => {
+  const choosePlace = (p: Place) => {
+    setPlace(p);
+    setAddress(p.address);
+    setPicking(false);
+    try {
+      localStorage.setItem(DELIVERY_KEY, JSON.stringify(p));
+    } catch {
+      /* private mode */
+    }
+  };
+
+  const place_ = async () => {
     if (!quote) return;
     setPlacing(true);
     setError(null);
     try {
       const r = await command("/v1/orders", { ...order(), expectedTotalMinor: quote.amountMinor }, key.current);
       clearLines();
-      toast("Order sent to the kitchen");
+      toast(mode === "pickup" ? "Order placed. Pay the kitchen to confirm it." : "Order sent to the kitchen");
       navigate(`/orders/${enc(r.order.id)}`);
     } catch (e: any) {
       setError(friendly(e));
@@ -522,15 +608,58 @@ function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitc
     }
   };
 
-  const momo = quote?.payTo;
-  const payOptions = [
-    { value: "cod-usd", label: "Cash in US$ (pay the server)" },
-    { value: "cod-lrd", label: "Cash in L$ (pay the server)" },
-    ...(momo ? [{ value: momo.network, label: `${payLabel[momo.network] || "Mobile money"} to ${momo.recipientName}` }] : []),
-  ];
   const phoneOk = !!fullPhone(phone);
-  const ready = canOrder && !!user && !!quote && !quoting && (seated || (name.trim().length > 0 && phoneOk)) && (!needsTable || !!table) && lines.length > 0;
-  const signIn = () => void requireLogin("Sign in to send your order to the kitchen. It takes a few seconds.");
+  const pickupBlocked = mode === "pickup" && !!quote && !momo;
+  const missing =
+    mode === "dine-in"
+      ? null
+      : !name.trim()
+        ? "Enter your name"
+        : !phoneOk
+          ? "Enter your phone number"
+          : mode === "delivery" && !place
+            ? "Choose your delivery address"
+            : mode === "pickup" && !when
+              ? "Choose a pickup time"
+              : null;
+  const ready = !!quote && !quoting && !missing && !pickupBlocked && lines.length > 0;
+  const signIn = () => void requireLogin(mode === "delivery" ? "Sign in to order for delivery. It takes a few seconds." : "Sign in to order for pickup. It takes a few seconds.");
+  const fromFee = deliveryFrom(kitchen as Row);
+  const sum = (label: string, value: string, strong = false, tone = "") => (
+    <p className={`flex justify-between ${strong ? "border-t border-line pt-1.5 text-base font-extrabold" : ""} ${tone}`}>
+      <span>{label}</span>
+      <span>{value}</span>
+    </p>
+  );
+
+  let footer;
+  if (!lines.length) footer = null;
+  else if (atTable)
+    footer = user ? (
+      <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" disabled={!ready || placing} onClick={place_}>
+        {placing ? "Sending to the kitchen…" : quoting || !quote ? "Checking prices…" : `Place order · ${money(quote.total)}`}
+      </Button>
+    ) : guestFailed ? (
+      <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" onClick={signIn}>
+        Sign in to order
+      </Button>
+    ) : (
+      <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" disabled>
+        Getting your order ready…
+      </Button>
+    );
+  else if (!signedIn)
+    footer = (
+      <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" disabled={!authReady} onClick={signIn}>
+        Sign in to order
+      </Button>
+    );
+  else
+    footer = (
+      <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" disabled={!ready || placing} onClick={place_}>
+        {placing ? "Sending to the kitchen…" : quoting ? "Checking prices…" : missing || (pickupBlocked ? "Pickup isn't available" : quote ? `Place order · ${money(quote.total)}` : "Place order")}
+      </Button>
+    );
 
   return (
     <Dialog
@@ -538,63 +667,12 @@ function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitc
       wide
       onClose={() => !placing && onClose()}
       footer={
-        <>
-          <Notice error={error} />
-          {!canOrder && lines.length > 0 ? (
-            <>
-              <div className="rounded-2xl bg-gold/15 p-3 text-sm ring-1 ring-gold/40">
-                <p className="font-bold">At {kitchen.name}?</p>
-                <p className="text-ink/75">
-                  {here === "checking"
-                    ? "Checking your location…"
-                    : here === "away"
-                      ? "You don't seem to be at the restaurant yet. Scan the code on your table, or sign in to order."
-                      : here === "denied"
-                        ? "Location is off for this site. Scan the code on your table, or sign in to order."
-                        : here === "unavailable"
-                          ? "We couldn't check your location. Scan the code on your table, or sign in to order."
-                          : "Scan the code on your table, or check your location, to order without an account."}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <Button tone="secondary" onClick={openScanner}>
-                    Scan table code
-                  </Button>
-                  {kitchen.coords && here !== "denied" && (
-                    <Button tone="secondary" onClick={locate} disabled={here === "checking"}>
-                      <MapPin className="h-4 w-4" /> {here === "away" || here === "unavailable" ? "Check again" : "Check my location"}
-                    </Button>
-                  )}
-                </div>
-              </div>
-              <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" onClick={signIn}>
-                Sign in to order
-              </Button>
-            </>
-          ) : user ? (
-            <>
-              <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" disabled={!ready || placing} onClick={place}>
-                {placing ? "Sending to the kitchen…" : quoting ? "Checking prices…" : quote ? `Place order · ${money(quote.total)}` : needsTable && !table ? "Choose your table" : "Place order"}
-              </Button>
-              {isGuest(user) && (
-                <p className="text-center text-xs text-muted">
-                  No account needed.{" "}
-                  <button type="button" className="font-semibold text-aura-dark underline" onClick={() => void requireLogin("Sign in with Google to keep your orders on any device. Your basket stays as it is.")}>
-                    Sign in with Google
-                  </button>{" "}
-                  to keep your orders on any device.
-                </p>
-              )}
-            </>
-          ) : !guestFailed && lines.length ? (
-            <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" disabled>
-              Getting your order ready…
-            </Button>
-          ) : (
-            <Button className="w-full bg-flash py-3.5 text-base hover:bg-flash-dark" disabled={!lines.length} onClick={signIn}>
-              Sign in to order
-            </Button>
-          )}
-        </>
+        footer && (
+          <>
+            <Notice error={error} />
+            {footer}
+          </>
+        )
       }
     >
       {!lines.length ? (
@@ -603,6 +681,35 @@ function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitc
         </Empty>
       ) : (
         <div className="space-y-5">
+          {atTable ? (
+            <p className="flex items-center gap-2 rounded-2xl bg-aura/10 px-4 py-3 text-sm text-aura-deep">
+              <UtensilsCrossed className="h-5 w-5 shrink-0" />
+              <span>
+                Your food comes to <b>{[table!.area, table!.name].filter(Boolean).join(" · ")}</b>. Check it's your table, then place your order.
+              </span>
+            </p>
+          ) : (
+            scanned && (
+              <div className="rounded-2xl bg-gold/15 p-3 text-sm ring-1 ring-gold/40">
+                <p className="font-bold">{here === "checking" ? "Checking you're at the restaurant…" : "You can order for pickup"}</p>
+                {here !== "checking" && (
+                  <p className="text-ink/75">
+                    {here === "denied"
+                      ? "Location is off, so we can't send food to your table. Allow location and check again, or sign in and order for pickup."
+                      : here === "away"
+                        ? `Table orders work only inside ${kitchen.name}. Check again when you're there, or sign in and order for pickup.`
+                        : "We couldn't check your location. Check again, or sign in and order for pickup."}
+                  </p>
+                )}
+                {here !== "checking" && (
+                  <Button tone="secondary" className="mt-2" onClick={onRecheck}>
+                    <MapPin className="h-4 w-4" /> Check again
+                  </Button>
+                )}
+              </div>
+            )
+          )}
+
           <ul className="divide-y divide-line rounded-2xl ring-1 ring-line">
             {lines.map((l) => (
               <li key={l.key} className="flex gap-3 p-3">
@@ -629,77 +736,118 @@ function Checkout({ kitchen, tables, table, fromCode, onClose }: { kitchen: Kitc
             ))}
           </ul>
 
-          <div className="space-y-2">
-            <span className="block text-sm font-bold">How are you eating?</span>
+          {modes.length > 1 && (
             <div className="grid grid-cols-2 gap-2">
-              {(["dine-in", "pickup"] as Mode[]).map((m) => (
-                <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)} className={`rounded-2xl px-3 py-3 text-sm font-bold ring-1 ${mode === m ? "bg-ink text-white ring-ink" : "bg-white ring-line"}`}>
-                  {m === "dine-in" ? "At a table" : "Pickup"}
+              {modes.map((m) => (
+                <button key={m} type="button" aria-pressed={mode === m} onClick={() => setPicked(m)} className={`rounded-2xl px-3 py-3 text-sm font-bold ring-1 ${mode === m ? "bg-ink text-white ring-ink" : "bg-white ring-line"}`}>
+                  {m === "pickup" ? "Pickup" : "Delivery"}
                 </button>
               ))}
             </div>
-            {mode === "dine-in" && tables.length > 0 && (fromCode && table ? (
-              <p className="text-sm text-muted">
-                Table: <b className="text-ink">{[table.area, table.name].filter(Boolean).join(" · ")}</b>
-              </p>
-            ) : (
-              <Dropdown label="Your table" showLabel value={table?.id || ""} placeholder="Choose your table" options={tables.map((t) => ({ value: t.id, label: [t.area, t.name].filter(Boolean).join(" · ") }))} onChange={(id) => setTable(tables.find((t) => t.id === id) || null)} />
-            ))}
-            {mode === "pickup" && <p className="text-sm text-muted">Collect from {kitchen.name}{kitchen.address ? `, ${kitchen.address}` : ""}. We'll tell you when it's ready.</p>}
-          </div>
-
-          {seated ? (
-            <p className="flex items-center gap-2 rounded-2xl bg-aura/10 px-4 py-3 text-sm text-aura-dark">
-              <UtensilsCrossed className="h-4 w-4 shrink-0" /> You're at the restaurant. Your food comes to {table?.name}. No name or phone needed.
-            </p>
-          ) : (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Your name">
-              <input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} autoComplete="name" className={inputClass} />
-            </Field>
-            <Field label="Phone" hint={phone && !phoneOk ? "Enter a valid phone number." : "The kitchen calls only if needed."}>
-              <input type="tel" value={phone} maxLength={25} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" placeholder="077 000 0000" className={inputClass} />
-            </Field>
-          </div>
           )}
-
-          <Dropdown label="Payment" showLabel value={pay} options={payOptions} onChange={setPay} />
+          {mode === "pickup" && <p className="-mt-2 text-sm text-muted">Collect from {kitchen.name}{kitchen.address ? `, ${kitchen.address}` : ""}. Pickup orders are paid first, by mobile money.</p>}
 
           <div className="space-y-1.5 rounded-2xl bg-gray-50 p-4 text-sm">
             {quote ? (
               <>
-                <p className="flex justify-between">
-                  <span>Food</span>
-                  <span>{money(quote.subtotal)}</span>
-                </p>
-                {quote.tax > 0 && (
-                  <p className="flex justify-between">
-                    <span>Tax</span>
-                    <span>{money(quote.tax)}</span>
-                  </p>
-                )}
-                {quote.discount > 0 && (
-                  <p className="flex justify-between text-aura-dark">
-                    <span>Discount</span>
-                    <span>-{money(quote.discount)}</span>
-                  </p>
-                )}
-                <p className="flex justify-between border-t border-line pt-1.5 text-base font-extrabold">
-                  <span>Total</span>
-                  <span>{money(quote.total)}</span>
-                </p>
+                {sum("Food", money(quote.subtotal))}
+                {mode === "delivery" && sum("Delivery", money(quote.deliveryFee || 0))}
+                {quote.tax > 0 && sum("Tax", money(quote.tax))}
+                {quote.discount > 0 && sum("Discount", `-${money(quote.discount)}`, false, "text-aura-dark")}
+                {sum("Total", money(quote.total), true)}
               </>
             ) : (
-              <p className="flex justify-between font-bold">
-                <span>Food {user ? "" : "(the kitchen confirms the price)"}</span>
-                <span>{quoting ? "…" : money(basketTotal(basket))}</span>
-              </p>
+              <>
+                {sum("Food", quoting ? "…" : money(basketTotal(basket)), true)}
+                {mode === "delivery" && <p className="text-xs text-muted">{fromFee != null ? `Delivery from ${money(fromFee)}, set by ${kitchen.name} for your area.` : `Delivery fee set by ${kitchen.name} for your area.`} Taxes are added at checkout.</p>}
+              </>
             )}
             <p className="flex items-center gap-1.5 pt-1 text-xs text-muted">
-              <Banknote className="h-3.5 w-3.5" /> You pay the kitchen directly. AuraEats never charges your card.
+              <Banknote className="h-3.5 w-3.5" />
+              {mode === "dine-in" ? "Pay the server when your food comes." : mode === "delivery" ? "Pay on delivery, in cash." : "You pay the kitchen directly. AuraEats never charges your card."}
             </p>
           </div>
+
+          {mode === "dine-in" && <Dropdown label="Payment" showLabel value={cash} options={[{ value: "cod-usd", label: "Cash in US$ (pay the server)" }, { value: "cod-lrd", label: "Cash in L$ (pay the server)" }]} onChange={setCash} />}
+
+          {mode !== "dine-in" && !signedIn && (
+            <p className="rounded-2xl bg-aura/10 px-4 py-3 text-sm text-aura-deep">Sign in with Google to order for {mode}. Then add your details{mode === "delivery" ? " and address" : " and pickup time"}.</p>
+          )}
+
+          {mode !== "dine-in" && signedIn && (
+            <div className="space-y-4">
+              <h3 className="text-base font-extrabold">Checkout</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Your name">
+                  <input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} autoComplete="name" className={inputClass} />
+                </Field>
+                <Field label="Phone" hint={phone && !phoneOk ? "Enter a valid phone number." : "The kitchen calls only if needed."}>
+                  <input type="tel" value={phone} maxLength={25} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" placeholder="077 000 0000" className={inputClass} />
+                </Field>
+              </div>
+
+              {mode === "delivery" && (
+                <div className="space-y-2">
+                  <span className="block text-sm font-bold">Delivery address</span>
+                  {place ? (
+                    <div className="flex items-start gap-3 rounded-2xl p-3 ring-1 ring-line">
+                      <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-flash" />
+                      <div className="min-w-0 flex-1 text-sm">
+                        <p className="font-semibold">{place.address || "Pin on the map"}</p>
+                        {place.area && <p className="text-muted">{place.area}</p>}
+                      </div>
+                      <button type="button" className="text-sm font-bold text-aura-dark" onClick={() => setPicking(true)}>
+                        Change
+                      </button>
+                    </div>
+                  ) : (
+                    <Button tone="secondary" className="w-full" onClick={() => setPicking(true)}>
+                      <MapPin className="h-4 w-4" /> Choose your address on the map
+                    </Button>
+                  )}
+                  {place && (
+                    <Field label="Directions for the rider (optional)">
+                      <input value={address} maxLength={300} onChange={(e) => setAddress(e.target.value)} placeholder="House, street, landmark" className={inputClass} />
+                    </Field>
+                  )}
+                </div>
+              )}
+
+              {mode === "pickup" && (
+                <>
+                  <Dropdown
+                    label="Pickup time"
+                    showLabel
+                    value={when}
+                    placeholder="Choose a pickup time"
+                    options={[{ value: "asap", label: "As soon as it's ready" }, ...slots]}
+                    onChange={setWhen}
+                  />
+                  {quote && !momo && (
+                    <p className="rounded-2xl bg-deal-soft px-4 py-3 text-sm text-deal">
+                      {kitchen.name} hasn't set up mobile money yet, so it can't take paid pickup orders online.{!scanned && " Choose delivery instead, or order at the restaurant."}
+                    </p>
+                  )}
+                  {momo && (
+                    <div className="rounded-2xl bg-gold/15 p-4 text-sm ring-1 ring-gold/40">
+                      <p className="font-bold">Pay with {payLabel[momo.network] || "mobile money"}</p>
+                      <p className="text-ink/75">
+                        After you place the order, send the total to <b>{momo.recipientName}</b>. You'll get a payment reference to put in the message, and {kitchen.name} starts cooking once the money arrives.
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {mode === "delivery" && <Dropdown label="Payment" showLabel value={cash} options={[{ value: "cod-usd", label: "Cash on delivery (US$)" }, { value: "cod-lrd", label: "Cash on delivery (L$)" }]} onChange={setCash} />}
+            </div>
+          )}
         </div>
+      )}
+      {picking && (
+        <Suspense fallback={null}>
+          <PlacePicker title="Where should we deliver?" initial={place?.coords || null} onClose={() => setPicking(false)} onChoose={choosePlace} />
+        </Suspense>
       )}
     </Dialog>
   );
