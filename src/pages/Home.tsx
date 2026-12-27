@@ -48,7 +48,26 @@ function rank(dishes: Dish[], kitchens: Map<string, Kitchen>) {
 
 const tidy = (category: string) => category.replace(/\s+-\s+/g, " · ").replace(/\bmenu\b/gi, "").replace(/\s{2,}/g, " ").replace(/^\s*·\s*|\s*·\s*$/g, "").trim();
 
+const INTRO_KEY = "aura_eats_first_visit";
+const INTRO_DAYS = 2;
+
+/** The intro shows to new visitors for their first 2 days, then never again. */
+function introStillNew() {
+  try {
+    const now = Date.now();
+    const first = Number(localStorage.getItem(INTRO_KEY));
+    if (!first) {
+      localStorage.setItem(INTRO_KEY, String(now));
+      return true;
+    }
+    return now - first < INTRO_DAYS * 24 * 60 * 60 * 1000;
+  } catch {
+    return true;
+  }
+}
+
 export function HomePage() {
+  const [showIntro] = useState(introStillNew);
   useSeo({ path: "/" });
   const [feed, setFeed] = useState<Feed | null>(cache);
   const [error, setError] = useState<string | null>(null);
@@ -94,12 +113,12 @@ export function HomePage() {
 
   return (
     <div className="space-y-8">
-      <section className="relative overflow-hidden rounded-3xl bg-aura-deep px-5 py-8 text-white sm:px-8 sm:py-12">
+      {showIntro && <section className="relative overflow-hidden rounded-3xl bg-aura-deep px-5 py-8 text-white sm:px-8 sm:py-12">
         <div aria-hidden className="absolute -top-16 -right-16 h-64 w-64 rounded-full bg-flash/30 blur-3xl" />
         <div className="relative grid items-center gap-8 lg:grid-cols-[1fr_auto]">
           <div className="max-w-2xl">
             <p className="text-xs font-bold tracking-widest text-gold uppercase">AuraEats</p>
-            <h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-5xl">Scan. Order. We'll tell you the wait.</h1>
+            <h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-5xl">Scan. Order. Eat.</h1>
             <p className="mt-3 max-w-xl text-white/80 sm:text-lg">At a restaurant? Scan the QR code on your table to see the menu and order from your phone. The kitchen confirms and starts a timer for your food.</p>
             <div className="mt-6 flex flex-col gap-3 sm:flex-row">
               <button type="button" onClick={openScanner} className="inline-flex items-center justify-center gap-2 rounded-full bg-gold px-6 py-3.5 text-base font-extrabold text-ink shadow-lg shadow-black/20 transition hover:brightness-95 active:scale-[0.98]">
@@ -136,7 +155,7 @@ export function HomePage() {
             </div>
           )}
         </div>
-      </section>
+      </section>}
 
       <Notice error={!feed ? error : null} retry={() => setVersion((n) => n + 1)} />
 
